@@ -14,7 +14,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 9473 && npx astro dev logs --follow',
+    command: 'node tests/serve-dist.mjs',
     url: 'http://127.0.0.1:9473/bopvolt/',
     reuseExistingServer: !process.env.CI,
   },

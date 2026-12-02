@@ -1,18 +1,21 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from './Icon.svelte';
   import Toggle from './Toggle.svelte';
   import { LEVELS, getLevel } from '../game/levels';
   import { GameRuntime } from '../game/runtime';
   import {
+    STORAGE_KEY,
     defaultSave,
     isUnlocked,
     loadSave,
+    parseSave,
     persistSave,
     recordAttempt,
     recordBest,
     recordCompletion,
     resetProgress,
+    storageStatus,
   } from '../game/storage';
   import type { GameSettings, Level, RunResult, RuntimeSnapshot } from '../game/types';
 
@@ -28,6 +31,7 @@
   let completion: RunResult | null = null;
   let activePointer: number | null = null;
   let ready = false;
+  let storageHealthy = true;
   let snapshot: RuntimeSnapshot = {
     status: 'menu',
     levelId: LEVELS[0].id,
@@ -44,10 +48,12 @@
   $: clearedCount = LEVELS.filter((level) => save.levels[level.id]?.completed).length;
   $: shardCount = LEVELS.reduce((total, level) => total + (save.levels[level.id]?.shards.length ?? 0), 0);
   $: nextLevel = LEVELS[selectedLevel.number] as Level | undefined;
+  $: storageHealthy = save && storageStatus.available;
 
   onMount(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     save = loadSave(reducedMotion);
+    storageHealthy = storageStatus.available;
     const suggested = LEVELS.find((level) => isUnlocked(save, level.id) && !save.levels[level.id]?.completed);
     if (suggested) selectedId = suggested.id;
 
@@ -66,14 +72,28 @@
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
     window.addEventListener('blur', releaseInput);
+    window.addEventListener('storage', syncExternalSave);
 
     return () => {
       window.removeEventListener('keydown', keyDown);
       window.removeEventListener('keyup', keyUp);
       window.removeEventListener('blur', releaseInput);
+      window.removeEventListener('storage', syncExternalSave);
       runtime?.destroy();
     };
   });
+
+  function syncExternalSave(event: StorageEvent) {
+    if (event.key !== STORAGE_KEY || !event.newValue) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    save = parseSave(event.newValue, reducedMotion);
+    storageHealthy = storageStatus.available;
+    runtime?.updateSettings(save.settings);
+    if (snapshot.status === 'menu' && !isUnlocked(save, selectedId)) {
+      selectedId = LEVELS[0].id;
+      runtime?.selectLevel(LEVELS[0]);
+    }
+  }
 
   function chooseLevel(level: Level) {
     if (!isUnlocked(save, level.id)) return;
@@ -82,12 +102,23 @@
     runtime?.playClick();
   }
 
-  function startGame() {
-    if (!runtime || !isUnlocked(save, selectedId)) return;
+  function startGame(level: Level = selectedLevel) {
+    if (!runtime || !isUnlocked(save, level.id)) return;
     completion = null;
     showSettings = false;
     showHelp = false;
-    runtime.start(selectedLevel, practice);
+    runtime.start(level, practice);
+    focusGameSurface();
+  }
+
+  async function focusGameSurface() {
+    await tick();
+    if (snapshot.status === 'playing' || snapshot.status === 'dead') canvas?.focus({ preventScroll: true });
+  }
+
+  function resumeGame() {
+    runtime?.resume();
+    focusGameSurface();
   }
 
   function goMenu() {
@@ -102,6 +133,7 @@
   function restart() {
     completion = null;
     runtime?.restart();
+    focusGameSurface();
   }
 
   function startNextLevel() {
@@ -110,7 +142,7 @@
     selectedId = nextLevel.id;
     runtime.selectLevel(nextLevel);
     practice = false;
-    startGame();
+    startGame(nextLevel);
   }
 
   function toggleSetting(key: keyof GameSettings, value: boolean) {
@@ -130,7 +162,7 @@
     runtime?.toMenu();
     runtime?.selectLevel(LEVELS[0]);
     resetArmed = false;
-    announcement = 'Local progress reset.';
+    announcement = storageStatus.available ? 'Local progress reset.' : 'Progress reset for this session only. Browser storage is unavailable.';
   }
 
   function keyDown(event: KeyboardEvent) {
@@ -150,11 +182,11 @@
       event.preventDefault();
       if (event.repeat) return;
       if (snapshot.status === 'menu') startGame();
-      else if (snapshot.status === 'paused') runtime.resume();
+      else if (snapshot.status === 'paused') resumeGame();
       else runtime.press();
     } else if ((event.code === 'Escape' || event.code === 'KeyP') && !event.repeat) {
       if (snapshot.status === 'playing') runtime.pause();
-      else if (snapshot.status === 'paused') runtime.resume();
+      else if (snapshot.status === 'paused') resumeGame();
     } else if (event.code === 'KeyR' && snapshot.status !== 'menu' && !event.repeat) {
       restart();
     } else if (event.code === 'KeyC' && snapshot.practice && !event.repeat) {
@@ -187,9 +219,45 @@
 
   function dialogFocus(node: HTMLElement) {
     const previous = document.activeElement as HTMLElement | null;
-    node.querySelector<HTMLElement>('button, [href], [tabindex="0"]')?.focus();
+    const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const getFocusable = () => Array.from(node.querySelectorAll<HTMLElement>(focusableSelector))
+      .filter((element) => !element.closest('[inert]') && element.getClientRects().length > 0);
+
+    const initialFocusable = getFocusable();
+    if (initialFocusable.length) initialFocusable[0].focus({ preventScroll: true });
+    else {
+      node.tabIndex = -1;
+      node.focus({ preventScroll: true });
+    }
+
+    const trapTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const focusable = getFocusable();
+      if (!focusable.length) {
+        event.preventDefault();
+        node.focus({ preventScroll: true });
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const outsideDialog = active === node || !node.contains(active);
+      if (event.shiftKey && (active === first || outsideDialog)) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      } else if (!event.shiftKey && (active === last || outsideDialog)) {
+        event.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    };
+
+    node.addEventListener('keydown', trapTab);
     return {
-      destroy: () => previous?.focus(),
+      destroy: () => {
+        node.removeEventListener('keydown', trapTab);
+        if (previous?.isConnected) previous.focus({ preventScroll: true });
+      },
     };
   }
 
@@ -205,6 +273,8 @@
     bind:this={canvas}
     class:active={snapshot.status === 'playing' || snapshot.status === 'dead'}
     class="game-canvas"
+    tabindex="0"
+    inert={snapshot.status === 'menu' || snapshot.status === 'paused' || snapshot.status === 'complete' || showSettings || showHelp}
     aria-label="Bopvolt game surface. Tap, click, or press Space to jump."
     on:pointerdown={pointerDown}
     on:pointerup={pointerUp}
@@ -248,10 +318,10 @@
         <section class="track-panel" aria-labelledby="track-heading">
           <div class="panel-heading">
             <div><span class="section-index">01</span><h2 id="track-heading">SELECT TRACK</h2></div>
-            <span class="save-status"><i></i> LOCAL SAVE</span>
+            <span class:warning={!storageHealthy} class="save-status"><i></i> {storageHealthy ? 'LOCAL SAVE' : 'SESSION ONLY'}</span>
           </div>
 
-          <div class="track-list" role="list" aria-label="Available tracks">
+          <div class="track-list" role="group" aria-label="Available tracks">
             {#each LEVELS as level}
               {@const unlocked = isUnlocked(save, level.id)}
               {@const progress = save.levels[level.id]}
@@ -294,7 +364,7 @@
               <button class="practice-toggle" role="switch" aria-checked={practice} disabled={!ready} on:click={() => (practice = !practice)}>
                 <Icon name="flag" size={16} /><span>Practice</span><b>{practice ? 'ON' : 'OFF'}</b>
               </button>
-              <button class="primary-button start-button" disabled={!ready} on:click={startGame}>
+              <button class="primary-button start-button" disabled={!ready} on:click={() => startGame()}>
                 <span class="play-disc"><Icon name="play" size={17} /></span>
                 <span>{practice ? 'Start practice' : 'Start run'}<small>{practice ? 'Checkpoints enabled' : 'Make it to the finish'}</small></span>
                 <kbd>SPACE</kbd>
@@ -302,19 +372,20 @@
             </div>
           </div>
           <p class="practice-note">{practice ? 'Practice runs use checkpoints and do not update records.' : 'Find 3 hidden energy shards in every track.'}</p>
+          {#if !storageHealthy}<p class="storage-warning" role="status">Browser storage is unavailable. Progress will last for this session only.</p>{/if}
         </section>
       </div>
 
       <footer class="menu-footer">
         <span>NO DOWNLOADS <i></i> NO ACCOUNT <i></i> JUST ONE MORE TRY</span>
-        <button class="sound-pill" on:click={() => toggleSetting('music', !save.settings.music)} aria-label={save.settings.music ? 'Mute music' : 'Enable music'}>
+        <button class="sound-pill" disabled={!ready} on:click={() => toggleSetting('music', !save.settings.music)} aria-label={save.settings.music ? 'Mute music' : 'Enable music'}>
           <Icon name={save.settings.music ? 'music' : 'mute'} size={15} /> {save.settings.music ? 'MUSIC ON' : 'MUSIC OFF'}
         </button>
       </footer>
     </main>
   {:else}
     <main class="game-ui" aria-label={`${selectedLevel.name} run`} inert={showSettings || showHelp}>
-      <header class="hud">
+      <header class="hud" inert={snapshot.status === 'paused' || snapshot.status === 'complete'}>
         <div class="hud-track">
           <span>TRACK {String(selectedLevel.number).padStart(2, '0')} {snapshot.practice ? '/ PRACTICE' : ''}</span>
           <strong>{selectedLevel.name}</strong>
@@ -350,7 +421,7 @@
             <h2 id="pause-title">Take a breath.</h2>
             <p>{selectedLevel.name} <span>•</span> {Math.floor(snapshot.progress * 100)}% <span>•</span> Attempt {snapshot.attempt}</p>
             <div class="modal-actions">
-              <button class="primary-button" on:click={() => runtime?.resume()}><Icon name="play" size={17} /> Resume run <kbd>SPACE</kbd></button>
+              <button class="primary-button" on:click={resumeGame}><Icon name="play" size={17} /> Resume run <kbd>SPACE</kbd></button>
               <button class="secondary-button" on:click={restart}><Icon name="restart" size={18} /> {snapshot.practice && snapshot.hasCheckpoint ? 'Restart checkpoint' : 'Restart track'}</button>
               {#if snapshot.practice}
                 <button class="secondary-button" on:click={() => runtime?.dropCheckpoint()}><Icon name="flag" size={18} /> Drop checkpoint <kbd>C</kbd></button>
@@ -390,7 +461,7 @@
 
   {#if showSettings}
     <div class="modal-layer settings-layer">
-      <button class="modal-scrim" aria-label="Close settings" on:click={() => { showSettings = false; resetArmed = false; }}></button>
+      <button class="modal-scrim" tabindex="-1" aria-label="Close settings" on:click={() => { showSettings = false; resetArmed = false; }}></button>
       <dialog open class="modal settings-modal" aria-modal="true" aria-labelledby="settings-title" use:dialogFocus>
         <header class="modal-header"><div><span class="modal-kicker">TUNE YOUR SIGNAL</span><h2 id="settings-title">Settings</h2></div><button class="icon-button" aria-label="Close settings" on:click={() => { showSettings = false; resetArmed = false; }}><Icon name="close" /></button></header>
         <div class="settings-list">
@@ -407,7 +478,7 @@
 
   {#if showHelp}
     <div class="modal-layer help-layer">
-      <button class="modal-scrim" aria-label="Close instructions" on:click={() => (showHelp = false)}></button>
+      <button class="modal-scrim" tabindex="-1" aria-label="Close instructions" on:click={() => (showHelp = false)}></button>
       <dialog open class="modal help-modal" aria-modal="true" aria-labelledby="help-title" use:dialogFocus>
         <header class="modal-header"><div><span class="modal-kicker">THE ONLY RULE IS TIMING</span><h2 id="help-title">How to play</h2></div><button class="icon-button" aria-label="Close instructions" on:click={() => (showHelp = false)}><Icon name="close" /></button></header>
         <div class="lesson"><span>01</span><div><h3>Jump the static</h3><p>Tap, click, or press <kbd>SPACE</kbd>, <kbd>W</kbd>, or <kbd>↑</kbd>. Hold for a higher jump. Release early for a short one.</p></div></div>

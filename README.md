@@ -34,7 +34,7 @@ Astro 7 manages local servers in the background. Use `npx astro dev stop` to sto
 | Restart | Pause or completion menu | R |
 | Save a practice checkpoint | Pause menu, while grounded | C |
 
-Normal runs retry automatically after a miss. Practice runs return to the latest checkpoint and do not change records or unlocks. Progress and settings stay in this browser's local storage.
+Normal runs retry automatically after a miss. Practice runs return to the latest checkpoint and do not change records or unlocks. Progress and settings stay in this browser's local storage, with record merging and settings synchronization across open tabs. If storage is blocked, the interface clearly switches to a session-only warning.
 
 ## Commands
 
@@ -47,7 +47,7 @@ npm run build      # Static production site in dist/
 npm run preview    # Serve the production build
 ```
 
-For a new checkout, run `npx playwright install chromium` before the browser tests. CI installs the browser automatically.
+For a new checkout, run `npx playwright install chromium` before the browser tests. CI installs the browser automatically. The browser tests build the site first, then serve the generated `dist/` directory at `http://127.0.0.1:9473/bopvolt/` with a small static Node server; they do not test Astro's development server.
 
 ## Deploy with GitHub Actions
 
@@ -58,9 +58,9 @@ The repository name must be **`bopvolt`** to match the configured base path.
 3. Under **Build and deployment → Source**, choose **GitHub Actions**.
 4. Keep `shubhamtatvamasi.com` configured on the account's user Pages site.
 5. Leave this project's **Custom domain** field empty. Do not add a project-level `CNAME` file.
-6. Push to `main`, or run **Test, build, and deploy** manually from the Actions tab.
+6. Push to `main`, or run **Test, build, and deploy** manually from the Actions tab with `main` selected. Manual runs on other refs only verify the selected revision and do not deploy it.
 
-The workflow checks types, runs 24 unit/playthrough tests, builds the site, tests desktop and mobile interactions, and deploys with Astro's official action. Pull requests run verification without deploying.
+The workflow checks types, runs 36 unit/playthrough tests, builds the site, and runs 10 desktop, mobile, accessibility, landscape, and storage browser tests against the generated `dist/` build. Pushes to `main` and manual runs on `main` deploy with Astro's official action. Pull requests and manual runs on other refs run verification only; they do not run the production build/upload or deployment jobs.
 
 The important configuration is in `astro.config.mjs`:
 

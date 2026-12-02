@@ -58,3 +58,94 @@ test.describe('phone-sized touch controls', () => {
     expect(pauseBox?.height).toBeGreaterThanOrEqual(42);
   });
 });
+
+test('settings and help contain forward and reverse Tab and restore focus', async ({ page }) => {
+  await page.goto('./');
+
+  const settingsTrigger = page.getByRole('button', { name: 'Open settings' });
+  await settingsTrigger.click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  const closeSettings = settings.getByRole('button', { name: 'Close settings', exact: true });
+  await expect(closeSettings).toBeFocused();
+  await expect(page.locator('.menu-screen')).toHaveJSProperty('inert', true);
+  await expect(page.locator('canvas')).toHaveJSProperty('inert', true);
+  await expect(page.locator('.settings-layer > .modal-scrim')).toHaveAttribute('tabindex', '-1');
+  await page.keyboard.press('Shift+Tab');
+  await expect(settings.getByRole('button', { name: 'Reset', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closeSettings).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(settingsTrigger).toBeFocused();
+
+  const helpTrigger = page.getByRole('button', { name: 'How to play' });
+  await helpTrigger.click();
+  const help = page.getByRole('dialog', { name: 'How to play' });
+  const closeHelp = help.getByRole('button', { name: 'Close instructions', exact: true });
+  await expect(closeHelp).toBeFocused();
+  await expect(page.locator('.help-layer > .modal-scrim')).toHaveAttribute('tabindex', '-1');
+  await page.keyboard.press('Shift+Tab');
+  await expect(help.getByRole('button', { name: 'Got it' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closeHelp).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+  await expect(helpTrigger).toBeFocused();
+});
+
+test('Pause game, Resume, then Space keeps gameplay playing instead of pausing', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: /Start run/ }).click();
+  const pauseButton = page.getByRole('button', { name: 'Pause game' });
+  await pauseButton.click();
+
+  const pauseDialog = page.getByRole('dialog', { name: 'Take a breath.' });
+  const resume = pauseDialog.getByRole('button', { name: /Resume run/ });
+  await expect(resume).toBeFocused();
+  await expect(page.locator('.hud')).toHaveJSProperty('inert', true);
+  await expect(page.locator('canvas')).toHaveJSProperty('inert', true);
+  await expect(page.locator('.game-ui')).toHaveJSProperty('inert', false);
+  await page.keyboard.press('Shift+Tab');
+  await expect(pauseDialog.getByRole('button', { name: 'Back to tracks' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(resume).toBeFocused();
+
+  await resume.click();
+  await expect(pauseDialog).toHaveCount(0);
+  const canvas = page.locator('canvas');
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(pauseDialog).toHaveCount(0);
+  await expect(page.getByRole('main', { name: /First Light run/ })).toBeVisible();
+
+  await pauseButton.click();
+  await pauseDialog.getByRole('button', { name: 'Restart track' }).click();
+  await expect(pauseDialog).toHaveCount(0);
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(pauseDialog).toHaveCount(0);
+});
+
+for (const viewport of [{ width: 568, height: 320 }, { width: 667, height: 375 }, { width: 844, height: 390 }]) {
+  test(`landscape controls fit at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('./');
+    const startButton = page.getByRole('button', { name: /Start run/ });
+    await expect(startButton).toBeEnabled();
+    await expect(page.getByRole('group', { name: 'Available tracks' })).toBeVisible();
+
+    for (const locator of [page.locator('.track-panel'), startButton]) {
+      const box = await locator.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+    }
+
+    const dimensions = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
+    expect(dimensions.scrollWidth).toBe(dimensions.width);
+    const logoFits = await page.locator('.hero h1').evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
+    expect(logoFits).toBe(true);
+  });
+}

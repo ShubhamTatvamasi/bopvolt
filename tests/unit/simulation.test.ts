@@ -1,10 +1,29 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { AudioEngine } from '../../src/game/audio';
 import { LEVELS } from '../../src/game/levels';
+import { GameRuntime } from '../../src/game/runtime';
 import { Simulation, circleIntersectsRect, rectanglesOverlap } from '../../src/game/simulation';
-import { WORLD } from '../../src/game/types';
+import { WORLD, type GameStatus } from '../../src/game/types';
 
 const step = (simulation: Simulation, frames = 1) => {
   for (let index = 0; index < frames; index += 1) simulation.advance(1 / 60);
+};
+
+const runtimeHarness = (simulation: Simulation, status: GameStatus) => {
+  const runtime = Object.create(GameRuntime.prototype) as GameRuntime;
+  const audio = {
+    startMusic: vi.fn().mockResolvedValue(undefined),
+    stopMusic: vi.fn(),
+  } as unknown as AudioEngine;
+  const callbacks = {
+    onSnapshot: vi.fn(),
+    onAttempt: vi.fn(),
+    onBest: vi.fn(),
+    onComplete: vi.fn(),
+    onAnnounce: vi.fn(),
+  };
+  Object.assign(runtime, { simulation, status, audio, callbacks, deadTime: 0, reportedBest: new Map<string, number>() });
+  return { runtime, audio, callbacks };
 };
 
 describe('collision helpers', () => {
@@ -54,6 +73,21 @@ describe('simulation', () => {
     expect(variable.player.vy).toBeCloseTo(steady.player.vy, 8);
   });
 
+  it('retains all simulation time at 100 ms render frames', () => {
+    const level = { ...LEVELS[0], spikes: [], saws: [], pads: [], orbs: [], solids: [] };
+    const steady = new Simulation(level);
+    const coarse = new Simulation(level);
+    for (let frame = 0; frame < 60; frame += 1) steady.advance(1 / 60);
+    for (let frame = 0; frame < 10; frame += 1) coarse.advance(0.1);
+
+    expect(coarse.elapsed).toBeCloseTo(steady.elapsed, 8);
+    expect(coarse.player.x).toBeCloseTo(steady.player.x, 8);
+    expect((coarse.player.x - WORLD.startX) / WORLD.beatWidth).toBeCloseTo(
+      (steady.player.x - WORLD.startX) / WORLD.beatWidth,
+      8,
+    );
+  });
+
   it('honors a jump pressed shortly before landing', () => {
     const simulation = new Simulation(LEVELS[0]);
     simulation.press();
@@ -87,6 +121,25 @@ describe('simulation', () => {
     expect(simulation.drainEvents().some((event) => event.type === 'jump')).toBe(true);
   });
 
+  it('preserves upward velocity and clears input across pause and resume', () => {
+    const simulation = new Simulation(LEVELS[0], true);
+    simulation.press();
+    step(simulation);
+    simulation.player.jumpBuffer = 0.1;
+    const velocity = simulation.player.vy;
+    const { runtime } = runtimeHarness(simulation, 'playing');
+
+    runtime.pause();
+    expect(simulation.player.vy).toBe(velocity);
+    expect(simulation.player.holding).toBe(false);
+    expect(simulation.player.jumpBuffer).toBe(0);
+    runtime.release();
+    expect(simulation.player.vy).toBe(velocity);
+    runtime.resume();
+    expect(simulation.player.vy).toBe(velocity);
+    expect(runtime['status']).toBe('playing');
+  });
+
   it('restarts from a practice checkpoint with its shard snapshot', () => {
     const simulation = new Simulation(LEVELS[0], true);
     while (simulation.player.x < 600) step(simulation);
@@ -98,6 +151,28 @@ describe('simulation', () => {
     expect(simulation.status).toBe('playing');
     expect(simulation.player.x).toBeCloseTo(600, 0);
     expect(simulation.attempt).toBe(2);
+  });
+
+  it('creates a fresh first-attempt simulation when replaying a completion', () => {
+    const simulation = new Simulation(LEVELS[0], true);
+    simulation.status = 'complete';
+    simulation.attempt = 4;
+    simulation.elapsed = 12;
+    simulation.collected.add('test-shard');
+    simulation.checkpoint = { x: 600, y: 300, shards: ['test-shard'] };
+    const { runtime, callbacks } = runtimeHarness(simulation, 'complete');
+
+    runtime.restart();
+    const replay = runtime['simulation'];
+    expect(replay).not.toBe(simulation);
+    expect(replay.status).toBe('playing');
+    expect(replay.practice).toBe(true);
+    expect(replay.attempt).toBe(1);
+    expect(replay.elapsed).toBe(0);
+    expect(replay.checkpoint).toBeNull();
+    expect(replay.collected.size).toBe(0);
+    expect(replay.player.x).toBe(WORLD.startX);
+    expect(callbacks.onAttempt).toHaveBeenCalledWith(LEVELS[0].id);
   });
 
   it('activates a nearby ring once per attempt', () => {

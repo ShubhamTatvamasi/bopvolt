@@ -2,6 +2,26 @@ import type { GameSettings, SimulationEvent } from './types';
 
 type SoundEffect = SimulationEvent['type'] | 'click';
 
+export interface MusicScheduleCursor {
+  step: number;
+  nextStepTime: number;
+}
+
+export const getMusicStartTiming = (beatOffset: number, bpm: number) => {
+  const offset = Math.max(0, beatOffset);
+  const step = Math.ceil(offset * 2);
+  return { step, delay: Math.max(0, (step - offset * 2) * (30 / bpm)) };
+};
+
+export const skipMissedMusicSteps = (cursor: MusicScheduleCursor, currentTime: number, bpm: number): MusicScheduleCursor => {
+  const stepDuration = 30 / bpm;
+  const missed = Math.max(0, Math.ceil((currentTime - cursor.nextStepTime) / stepDuration));
+  return {
+    step: cursor.step + missed,
+    nextStepTime: cursor.nextStepTime + missed * stepDuration,
+  };
+};
+
 export class AudioEngine {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -9,6 +29,8 @@ export class AudioEngine {
   private soundBus: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private scheduler: ReturnType<typeof setInterval> | null = null;
+  private musicSources = new Set<AudioScheduledSourceNode>();
+  private musicGeneration = 0;
   private nextStepTime = 0;
   private step = 0;
   private bpm = 120;
@@ -58,9 +80,11 @@ export class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     oscillator.connect(gain);
     gain.connect(destination);
+    if (destination === this.musicBus) this.musicSources.add(oscillator);
     oscillator.start(start);
     oscillator.stop(start + duration + 0.01);
     oscillator.onended = () => {
+      this.musicSources.delete(oscillator);
       oscillator.disconnect();
       gain.disconnect();
     };
@@ -80,9 +104,11 @@ export class AudioEngine {
     source.connect(filter);
     filter.connect(gain);
     gain.connect(this.musicBus);
+    this.musicSources.add(source);
     source.start(start);
     source.stop(start + duration);
     source.onended = () => {
+      this.musicSources.delete(source);
       source.disconnect();
       filter.disconnect();
       gain.disconnect();
@@ -112,7 +138,12 @@ export class AudioEngine {
 
   private schedule = () => {
     if (!this.context) return;
-    while (this.nextStepTime < this.context.currentTime + 0.12) {
+    const now = this.context.currentTime;
+    const cursor = skipMissedMusicSteps({ step: this.step, nextStepTime: this.nextStepTime }, now, this.bpm);
+    this.step = cursor.step;
+    this.nextStepTime = cursor.nextStepTime;
+
+    while (this.nextStepTime < now + 0.12) {
       this.scheduleMusicStep(this.step, this.nextStepTime);
       this.nextStepTime += 30 / this.bpm;
       this.step += 1;
@@ -120,21 +151,36 @@ export class AudioEngine {
   };
 
   async startMusic(bpm: number, beatOffset = 0, track = 0) {
+    this.stopMusic();
     if (!this.settings.music) return;
+    const generation = this.musicGeneration;
     const context = this.ensure();
     await context.resume();
-    this.stopMusic();
+    if (generation !== this.musicGeneration || !this.settings.music) return;
+
     this.bpm = bpm;
     this.track = track;
-    this.step = Math.max(0, Math.floor(beatOffset * 2));
-    this.nextStepTime = context.currentTime + 0.06;
+    const timing = getMusicStartTiming(beatOffset, bpm);
+    this.step = timing.step;
+    this.nextStepTime = context.currentTime + 0.06 + timing.delay;
     this.schedule();
-    this.scheduler = setInterval(this.schedule, 25);
+    this.scheduler = setInterval(() => {
+      if (generation === this.musicGeneration) this.schedule();
+    }, 25);
   }
 
   stopMusic() {
-    if (this.scheduler) clearInterval(this.scheduler);
+    this.musicGeneration += 1;
+    if (this.scheduler !== null) clearInterval(this.scheduler);
     this.scheduler = null;
+    for (const source of this.musicSources) {
+      try {
+        source.stop();
+      } catch {
+        // A source that has already ended needs no further cleanup.
+      }
+    }
+    this.musicSources.clear();
   }
 
   updateSettings(settings: GameSettings) {

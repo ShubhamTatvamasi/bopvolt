@@ -1,6 +1,8 @@
 import { WORLD, type Checkpoint, type GameStatus, type Level, type Player, type Rect, type RunResult, type SimulationEvent } from './types';
 
 const FIXED_STEP = 1 / 60;
+const MAX_STEPS_PER_FRAME = 8;
+export const MAX_FRAME_TIME = 0.125;
 const COYOTE_TIME = 0.09;
 const JUMP_BUFFER_TIME = 0.13;
 
@@ -75,6 +77,11 @@ export class Simulation {
     if (this.player.vy < -360) this.player.vy = -360;
   }
 
+  cancelInput() {
+    this.player.holding = false;
+    this.player.jumpBuffer = 0;
+  }
+
   private tryOrb() {
     const centerX = this.player.x + WORLD.playerSize / 2;
     const centerY = this.player.y + WORLD.playerSize / 2;
@@ -106,16 +113,14 @@ export class Simulation {
 
   advance(frameTime: number) {
     if (this.status !== 'playing') return;
-    this.accumulator += Math.min(frameTime, 0.075);
+    this.accumulator += Math.max(0, Math.min(frameTime, MAX_FRAME_TIME));
     let steps = 0;
 
-    while (this.accumulator >= FIXED_STEP && steps < 8 && this.status === 'playing') {
+    while (this.accumulator >= FIXED_STEP && steps < MAX_STEPS_PER_FRAME && this.status === 'playing') {
       this.step(FIXED_STEP);
       this.accumulator -= FIXED_STEP;
       steps += 1;
     }
-
-    if (steps === 8) this.accumulator = 0;
   }
 
   private step(dt: number) {

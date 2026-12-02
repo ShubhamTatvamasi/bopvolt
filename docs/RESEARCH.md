@@ -68,7 +68,7 @@ trailingSlash: 'always',
 
 A custom domain configured on a user Pages site is inherited by project sites that do not override it. The resulting project URL is `https://shubhamtatvamasi.com/bopvolt/`. This project must not add its own `CNAME` file for that arrangement. The repository's Pages source must be **GitHub Actions**.
 
-The workflow uses `withastro/action@v6` and `actions/deploy-pages@v5`. A separate verification job uses `npm ci`, Astro and Svelte checks, unit/playthrough tests, Playwright browser tests, and a production build. Pull requests do not run the build-and-deploy jobs. The npm lockfile is committed for reproducible installs and dependency caching.
+The workflow uses `withastro/action@v6` and `actions/deploy-pages@v5`. A separate verification job uses `npm ci`, Astro and Svelte checks, unit/playthrough tests, Playwright browser tests, and a production build. The browser tests serve the generated `dist/` directory at `http://127.0.0.1:9473/bopvolt/` with a dependency-free static Node server, rather than testing Astro's development or preview server. Only pushes to `main` and manual dispatches with `main` selected run the production build/upload and deployment jobs. Pull requests and manual dispatches on other refs run verification only. Production runs share the `pages` concurrency group without cancellation, while each pull request has a separate group and cannot cancel production or another pull request. The npm lockfile is committed for reproducible installs and dependency caching.
 
 Primary references:
 
@@ -84,9 +84,9 @@ Primary references:
 
 - Astro diagnostics: no errors, warnings, or hints.
 - Svelte diagnostics: no errors or warnings.
-- 24 unit and playthrough tests passing across four files.
-- Three Playwright tests passing for desktop, phone touch controls, and public asset paths.
-- Production build inspected at 1440×900, 390×844, and 844×390.
+- 36 unit and playthrough tests passing across five files.
+- 10 Playwright tests passing for desktop, phone touch controls, public asset paths, modal focus, resume input, small landscape layouts, cross-tab synchronization, and blocked storage.
+- Production build inspected at 1440×900, 390×844, 844×390, 667×375, and 568×320.
 - No browser runtime errors or failed asset responses in the production visual pass.
 - The full-track heuristic found and helped correct two launch-arc spacing issues before release.
 
