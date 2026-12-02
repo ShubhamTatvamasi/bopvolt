@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#080b1c"/>
+      <stop offset="1" stop-color="#211344"/>
+    </linearGradient>
+    <linearGradient id="volt" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#66f7d4"/>
+      <stop offset="1" stop-color="#66d9ff"/>
+    </linearGradient>
+    <pattern id="grid" width="72" height="72" patternUnits="userSpaceOnUse">
+      <path d="M72 0H0V72" fill="none" stroke="#8b72ff" stroke-opacity=".14"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <circle cx="1000" cy="130" r="280" fill="#8b72ff" opacity=".09"/>
+  <path d="M0 520h1200" stroke="#66f7d4" stroke-width="3" opacity=".7"/>
+  <path d="M0 560h1200M0 592h1200M80 520l-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110m190-110-50 110" stroke="#443b78" opacity=".4"/>
+  <g transform="translate(865 96) rotate(7 130 170)">
+    <rect x="22" y="22" width="255" height="255" rx="44" fill="#66f7d4" opacity=".1"/>
+    <rect width="255" height="255" rx="44" fill="url(#volt)" stroke="#efffff" stroke-width="6"/>
+    <path d="m151 38-98 116h61l-17 78 105-124h-64z" fill="#101027"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="80" y="105" fill="#66f7d4" font-size="18" font-weight="700" letter-spacing="5">ONE BUTTON / FULL VOLTAGE</text>
+    <text x="72" y="245" fill="#f7f7fc" font-size="126" font-weight="800" letter-spacing="-8">BOP</text>
+    <text x="72" y="359" fill="none" stroke="#66f7d4" stroke-width="2" font-size="126" font-weight="800" letter-spacing="-8">VOLT</text>
+    <text x="80" y="424" fill="#b4b5c6" font-size="25">Catch the rhythm. Clear the static.</text>
+    <text x="80" y="465" fill="#7f8298" font-size="18">3 ORIGINAL TRACKS  /  PLAY IN YOUR BROWSER</text>
+    <text x="80" y="590" fill="#a6a8ba" font-size="16" letter-spacing="2">SHUBHAMTATVAMASI.COM/BOPVOLT/</text>
+  </g>
+</svg>
